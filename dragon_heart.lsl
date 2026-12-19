@@ -11,7 +11,7 @@
 //    itself (and a new account's Memory Cards) -> once the box has updated it, the agent says hello and opens its
 //    setup windows. Touching it while it waits asks for the box again.
 //  * Keeps the link (session token) in protected linkset data; Dragon AI Connect reads it from there.
-//  * The update PIN, answering the Dragon AI Update box (channel -919191), the Updates menu (Check now, Restore,
+//  * The update PIN, answering the Dragon Library Package (the update box) (channel -919191), the Updates menu (Check now, Restore,
 //    Auto / Hold). In its first setup it answers the box with "all", so it
 //    gets every skill without the box asking. After an update it checks that everything the box sent arrived (and is the new copy, by the
 //    time it arrived), tells the box what's missing so it sends it again, and only then stamps the new release.
@@ -24,7 +24,7 @@
 
 string SERVER   = "https://dragonaiconnect.com";
 string LSD_PASS = "V8Z1BcapKuFvaijKJZA7Z_iI";   // the same in every copy: updates keep the link
-string RELEASE  = "1.6.13";    // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE  = "1.7.0";    // the scripts' release: https://dragonaiconnect.com/releases
 string LINK     = "dac_link";
 string OLD_PASS = "test string to protect the token in linkset data";
 integer UPDATER = -919191;
@@ -39,6 +39,7 @@ integer gCmdL;                 // /88 reset: a factory reset before boxing a cop
 key     gCodeReq;
 integer gGo;                  // they chose Pair or Sign Up: check for the pairing (not before)
 key     gAskReq;
+key     gTicketReq;           // 1.7.0: rezzed by my owner's Dragon HUD with a pass: I pair myself with it
 key     gPairReq;  key gPollReq;  key gResumeReq;  key gCloneReq;  key gUpdReq;  key gSetupReq;
 integer gTriedResume;
 integer gNew;                 // a brand-new agent: after linking it asks to install its skills
@@ -68,6 +69,30 @@ string held(integer type)
     list l;  integer n = llGetInventoryNumber(type);  integer i;
     for (i = 0; i < n; ++i) l += [llGetInventoryName(type, i)];
     return llDumpList2String(l, ",");
+}
+
+stamp()   // a skinned agent writes its own tag in its description (1.6.14): "dac:skin=plumey;v=1.6.14". Taken into
+{           // inventory, the tag goes with it, so the box knows the copy without a version in its name. Never
+            // overwrites a description the owner wrote (only an empty one or an old tag).
+    string pr = llToLower(llLinksetDataRead("dac_product"));
+    if (pr == "") return;
+    string d = llGetObjectDesc();
+    if (d != "" && d != "(No Description)" && llSubStringIndex(d, "dac:") != 0) return;
+    string rel = llLinksetDataRead("slm_release");
+    if (rel == "") rel = RELEASE;
+    string t = "dac:skin=" + pr + ";v=" + rel;
+    if (t != d) llSetObjectDesc(t);
+}
+
+string tags()   // the skin copies in my contents, by their description tag: "Plumey (1.6.14)~dac:skin=plumey;v=1.6.14^..."
+{               // (B66, 1.6.14: the box goes by the tag, not the name, so a renamed copy is still known)
+    list l;  integer n = llGetInventoryNumber(INVENTORY_OBJECT);  integer i;
+    for (i = 0; i < n; ++i) {
+        string o = llGetInventoryName(INVENTORY_OBJECT, i);
+        string d = llGetInventoryDesc(o);
+        if (llSubStringIndex(d, "dac:") == 0) l += [o + "~" + d];
+    }
+    return llDumpList2String(l, "^");
 }
 
 dialog(string kind, string text, list buttons)
@@ -175,6 +200,26 @@ newDevice(integer team)   // a copy becomes its own agent (team: a manager rezze
     else pairing();
 }
 
+integer ticket()   // rezzed by the owner's Dragon HUD with a one-time pass (1.7.0), not used yet: the pass, else 0
+{
+    integer p = llGetStartParameter();
+    if (p >= 100000000 && p < 700000000 && llLinksetDataRead("slm_ticket_done") != (string)llGetKey()) return p;
+    return 0;
+}
+
+byTicket(integer t)   // a fresh agent of my own, whatever link this copy carried: no IM, no code
+{
+    forget();
+    list k = ["slm_linked", "slm_seat_done", "dac_setup", "dac_setup_done", "dac_boxed", "slm_repair"];
+    integer i;
+    for (i = 0; i < llGetListLength(k); ++i) llLinksetDataDelete(llList2String(k, i));
+    gDeviceId = (string)llGenerateKey();
+    llLinksetDataWrite("slm_device_id", gDeviceId);
+    gPairing = TRUE;  gNew = TRUE;
+    llMessageLinked(LINK_SET, 9103, "pairing", NULL_KEY);
+    gTicketReq = post("/v1/pair/ticket", llList2Json(JSON_OBJECT, ["ticket", t, "device_id", gDeviceId]));
+}
+
 integer seat()   // rezzed by a team's manager and not linked as a new agent yet: the team seat, else 0
 {
     integer p = llGetStartParameter();
@@ -238,6 +283,7 @@ check(key box, string msg)   // done|release|since|attempt|names: did everything
     string m = llDumpList2String(miss, ",");
     if (miss == []) {
         llLinksetDataWrite("slm_release", rel);        // only now: the agent really has this release
+        stamp();                                        // and a skin's tag says so
         llRegionSayTo(box, UPDATER, "dragon-agent-check|ok");
     }
     else llRegionSayTo(box, UPDATER, "dragon-agent-check|missing|" + m);
@@ -255,7 +301,7 @@ ask(string op, string mode)
 
 init(integer fresh)
 {
-    if (llSubStringIndex(llGetObjectName(), "Dragon AI Update") == 0) {
+    if (llSubStringIndex(llGetObjectName(), "Dragon AI Update") == 0 || llSubStringIndex(llGetObjectName(), "Dragon Library Package") == 0) {   // cargo in the box (renamed in 1.6.14)
         llSetScriptState(llGetScriptName(), FALSE);        // cargo in an update box
         return;
     }
@@ -264,6 +310,7 @@ init(integer fresh)
     if (llGetInventoryType("dragon_update") == INVENTORY_SCRIPT) llRemoveInventory("dragon_update");   // I replace it
     if (llGetInventoryType("dragon_update.lsl") == INVENTORY_SCRIPT) llRemoveInventory("dragon_update.lsl");
     pin();
+    stamp();
     if (gUpdL) llListenRemove(gUpdL);
     gUpdL = llListen(UPDATER, "", NULL_KEY, "");
     string owner = llLinksetDataRead("slm_owner");     // given or sold: forget the old account
@@ -280,6 +327,8 @@ init(integer fresh)
     gToken = saved();
     gTriedResume = FALSE;  gPairing = FALSE;  gNew = FALSE;
     llSetTimerEvent(5.0);
+    integer tk = ticket();
+    if (tk) { byTicket(tk);  return; }                 // my owner's Dragon HUD just rezzed me
     if (gToken != "" && seat()) newDevice(seat());     // a manager just rezzed me for its team
     else if (gToken != "") {
         linked();
@@ -345,9 +394,10 @@ default
             if (gMenuKind == "reset") {
                 if (msg != "Reset") return;
                 forget();
-                list k = ["slm_device_id", "slm_linked", "slm_owner", "slm_seat_done", "dac_setup", "dac_setup_done",
-                          "slm_sign", "slm_sign_color", "slm_pin", "slm_repair", "slm_memory_feed", "slm_update_mode",
-                          "dragon_search_home"];
+                list k = ["slm_device_id", "slm_linked", "slm_owner", "slm_seat_done", "slm_ticket_done", "dac_setup", "dac_setup_done",
+                          "slm_sign", "slm_sign_color", "slm_repair", "slm_memory_feed", "slm_update_mode",
+                          "dragon_search_home"];   // slm_pin stays (B71, 1.6.14): a new one made by two scripts at once
+                                                   // could disagree and the update box was refused
                 integer i;
                 for (i = 0; i < llGetListLength(k); ++i) llLinksetDataDelete(llList2String(k, i));
                 llLinksetDataWrite("dac_boxed", "1");           // quiet until I'm rezzed again (no pairing offer now)
@@ -398,7 +448,7 @@ default
             if (repair) { rel = "0.0.0";  llLinksetDataDelete("slm_repair");  ask("repaired", ""); }
             llRegionSayTo(id, UPDATER, "dragon-agent|" + (string)pin() + "|" + rel + "|" + mn
                 + "|" + held(INVENTORY_SCRIPT) + "|" + held(INVENTORY_OBJECT) + "|" + llLinksetDataRead("dac_product")
-                + "|" + llList2String(["", "all"], setting));     // first setup chose Install: every skill, no question
+                + "|" + llList2String(["", "all"], setting) + "|" + tags());   // tags: 1.6.14     // first setup chose Install: every skill, no question
         }
         else if (llSubStringIndex(msg, "dragon-updater-done|") == 0) check(id, msg);
         else if (llSubStringIndex(msg, "dragon-updater-remove|") == 0) {
@@ -486,6 +536,20 @@ default
                 llMessageLinked(LINK_SET, 9103, "unpaired", NULL_KEY);
                 llOwnerSay("Linking expired. Touch me (or type /88 settings, Re-link) to try again.");
             }
+            return;
+        }
+        if (req == gTicketReq) {
+            llLinksetDataWrite("slm_ticket_done", (string)llGetKey());   // the pass is spent either way
+            if (status == 200) {
+                string nd = llJsonGetValue(body, ["device_id"]);   // set up first by the HUD: I become that agent
+                if (nd != JSON_INVALID && nd != "" && nd != gDeviceId) { gDeviceId = nd;  llLinksetDataWrite("slm_device_id", nd);  gNew = FALSE; }
+                token(llJsonGetValue(body, ["token"]));
+                string nm = llJsonGetValue(body, ["config", "name"]);
+                if (nm != JSON_INVALID && nm != "") llSetObjectName(llGetSubString(nm, 0, 62));
+                llOwnerSay("Paired by your Dragon HUD.");
+                linked();
+            }
+            else { gPairing = FALSE;  llOwnerSay("My pass from the Dragon HUD didn't work (" + (string)status + "): let's pair the usual way.");  begin(); }
             return;
         }
         if (req == gCloneReq) {

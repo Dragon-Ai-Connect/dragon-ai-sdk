@@ -8,10 +8,11 @@
 //  owner's debit permission and only within the OWNER's limits, which live here and only the owner sets (in this
 //  script's own window: say /88 money). Anything above them waits for the owner's own yes in a window here. The
 //  server can ask; it can never raise a limit or press the owner's button.
-//  9110 <- API actions: pay_window {for, amounts, default}, pay {id, to, amount, why}, money_menu
+//  9110 <- API actions: pay_window {for, amounts, default}, pay {id, to, amount, why}, money_menu,
+//          need_debit {why} (a role that pays out: Second Life's own permission window, only if it isn't on yet)
 //  9114 <- API settings (tips on/off); 9119 -> API a payment / a payout's result; 9112 hello; 9113 <- API
 
-string RELEASE = "1.6.11";   // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE = "1.7.1";   // the scripts' release: https://dragonaiconnect.com/releases
 string PASS = "dragon-money-limits";   // limits are written protected: other scripts can't change them
 
 integer gTips;              // the tip jar is on (the Pay window shows tip amounts when nothing else is asked)
@@ -132,6 +133,11 @@ perform(string a)
         else llSetPayPrice(llList2Integer([PAY_HIDE, d], d > 0), b);
     }
     else if (w == "money_menu") menu();
+    else if (w == "need_debit" && !debit()) {           // you, Dec 12: "it didn't request money permissions on rez"
+        string why = llJsonGetValue(a, ["why"]);
+        if (why != JSON_INVALID && why != "") llOwnerSay(why);
+        llRequestPermissions(llGetOwner(), PERMISSION_DEBIT);   // Second Life asks you; only you can say yes
+    }
 }
 
 default

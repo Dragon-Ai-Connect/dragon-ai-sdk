@@ -14,7 +14,7 @@
 //  rez_team, die); 9114 <- settings (Auto/Hold, Restore asked); 9115 <- open the menu; 9104 -> Heart: link again;
 //  9105 -> Heart: become a new agent; 9145 -> Heart: "op|mode" to the server; 9146 <- Heart: show the sign.
 
-string RELEASE  = "1.6.12";    // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE  = "1.6.14";    // the scripts' release: https://dragonaiconnect.com/releases
 
 integer gMenu;  integer gMenuL;  string gMenuKind;  integer gCmdL;
 integer gThinking;  integer gStatusOn;  integer gStatusUntil;
@@ -35,6 +35,14 @@ dialog(string kind, string text, list buttons)
 
 rezTeam(string groups, string item)   // copies of me in front of me: a cluster per role, rows of up to 5
 {
+    if (llGetInventoryType(item) != INVENTORY_OBJECT) {      // or the copy the update box gave, by its tag (1.6.14)
+        string pr = llToLower(llLinksetDataRead("dac_product"));
+        integer t = llGetInventoryNumber(INVENTORY_OBJECT);
+        while (pr != "" && t-- > 0) {
+            string c = llGetInventoryName(INVENTORY_OBJECT, t);
+            if (llSubStringIndex(llGetInventoryDesc(c), "dac:skin=" + pr + ";") == 0) { item = c;  t = 0; }
+        }
+    }
     if (llGetInventoryType(item) != INVENTORY_OBJECT) {      // or a copy the update box gave ("Plumey" for "Plumey 1.0")
         string w = llToLower(llList2String(llParseString2List(item, [" ", "_", "."], []), 0));
         integer k = llGetInventoryNumber(INVENTORY_OBJECT);
@@ -139,8 +147,8 @@ menu()
 
 updates()
 {
-    string m = "Auto: any Dragon AI Update rezzed in my region updates me.";
-    if (llLinksetDataRead("slm_update_mode") == "hold") m = "Hold: Dragon AI Updates skip me until you choose Auto.";
+    string m = "Auto: any Dragon Library Package rezzed in my region updates me.";
+    if (llLinksetDataRead("slm_update_mode") == "hold") m = "Hold: Dragon Library Packages skip me until you choose Auto.";
     string v = llLinksetDataRead("slm_release");
     if (v == "") v = RELEASE;
     dialog("updates", "Updates · Dragon AI Connect " + v + "\n\n" + m
@@ -150,7 +158,7 @@ updates()
 
 init()
 {
-    if (llSubStringIndex(llGetObjectName(), "Dragon AI Update") == 0) {
+    if (llSubStringIndex(llGetObjectName(), "Dragon AI Update") == 0 || llSubStringIndex(llGetObjectName(), "Dragon Library Package") == 0) {   // cargo in the box (renamed in 1.6.14)
         llSetScriptState(llGetScriptName(), FALSE);        // cargo in an update box
         return;
     }

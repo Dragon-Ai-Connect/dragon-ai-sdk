@@ -8,7 +8,7 @@
 //  9118 -> API   deep search: {"type":"search","id","event":"step"|"done",...}
 //  9118 -> API   {"type":"hello","part":"sense"} on start      9113 <- API  "announce yourself"
 
-string RELEASE = "1.1.0";   // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE = "1.7.1";   // the scripts' release: https://dragonaiconnect.com/releases
 
 string gSenseId;        // query id waiting for a sensor result
 // Region search. A sensor reaches 96 m and returns the 16 nearest, so the region is searched like a search party:
@@ -89,7 +89,8 @@ string person(key k, integer full)
         vector e = llRot2Euler(llList2Rot(llGetObjectDetails(k, [OBJECT_ROT]), 0));   // (no .z on a call in LSL)
         vector feet = p;
         feet.z -= sz.z / 2;
-        o += ["username", llGetUsername(k), "pos", (string)p, "feet", (string)feet,
+        float g = llGround(feet - llGetPos());     // the ground under them (T14: a cage half in a slope)
+        o += ["username", llGetUsername(k), "pos", (string)p, "feet", (string)feet, "ground", (string)g,
               "facing", (string)((integer)(e.z * RAD_TO_DEG)),
               "attachments", llGetListLength(llGetAttachedList(k))];
     }

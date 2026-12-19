@@ -24,13 +24,21 @@
 //           "nr":normal map key (PBR surface relief, tiled like the texture; "" = none),
 //           "mu":a web page shown on a face as shared media ("" = none: the DJ's screen),"mf":that face (default 0),"th":metres a tile covers
 //           vertically when the texture isn't square (bricks),"of":"<texture offset>" (a part of a picture)}
+//           "ht":floating text above it ("" = none),"hc":"<its colour>" (1.7.1: a game piece's name and HP)
 //  -> {"e":"placed","b","n","k"} | {"e":"failed","b","n","why"} | {"e":"touch"|"collide","b","n","by","nm"}
 //  <- later, for its build: {"b":build,"e":"set",...same fields} | {"e":"move","by":"<x,y,z>"} | {"e":"die"} |
-//     {"e":"open"} | {"e":"close"}   (optionally "n":[indexes] for some of the blocks only)
+//     {"e":"glide","fr":"<x,y,z>|secs|<x,y,z>|secs..."} (1.7.1: a smooth move, each step from the last: a glide,
+//     a lunge and back, a recoil, a fall; Second Life moves it, smooth for everyone) |
+//     {"e":"to","p":"<x,y,z>"} (1.7.1: exactly there, in the region: a game piece back on its square after a move) |
+//     {"e":"open"} | {"e":"close"}   (optionally "n":[indexes] for some of the blocks only) |
+//     {"e":"flash"} (1.7.1: lightning: white, glowing, a hollow sphere grown to 64 m, gone in a blink)
+//  set also takes "om":"<axis x,y,z>|rate" (a smooth spin; rate 0 = stop) and "lf":seconds (it deletes itself)
+//  glide also takes "lp":1 (1.7.1: the path repeats until told otherwise: weather orbiting its centre)
+//  job and set also take "cd":1 (1.7.1: it deletes itself when it hits something or the ground: hail, rocks)
 
-string RELEASE = "1.6.2";   // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE = "1.7.1";   // the scripts' release: https://dragonaiconnect.com/releases
 
-integer gCh;  key gAgent;  key gRezzer;
+integer gCh;  key gAgent;  key gRezzer;  float gDieAt;  integer gHitDie;
 string  gBuild;  integer gN = -1;
 integer gAsked;  integer gTouch;  integer gCollide;
 string  gDoor;  string gDoorBy = "touch";  float gDoorOpenFor = 5.0;  integer gOpen;
@@ -136,6 +144,22 @@ particles(string rules)   // [rule, type, value, ...]: type i (integer), f (floa
 }
 
 integer has(string j, string k) { return llJsonGetValue(j, [k]) != JSON_INVALID; }
+
+glide(string fr, integer loop)   // "<x,y,z>|secs|..." each step from the last; played smoothly (keyframed motion)
+{
+    list in = llParseString2List(fr, ["|"], []);  list k;  integer i;
+    for (i = 0; i + 1 < llGetListLength(in) && i < 24; i += 2) {
+        float t = (float)llList2String(in, i + 1);
+        if (t < 0.12) t = 0.12;                                     // Second Life's shortest step is about 1/9 s
+        k += [(vector)llList2String(in, i), t];
+    }
+    if (k == []) return;
+    llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);   // keyframed
+    llSetKeyframedMotion([], []);   // motion needs a simple physics shape (T20: "exceed the complexity limit")
+    integer mode = KFM_FORWARD;
+    if (loop) mode = KFM_LOOP;                                  // round and round its path (weather)
+    llSetKeyframedMotion(k, [KFM_DATA, KFM_TRANSLATION, KFM_MODE, mode]);
+}
 string  val(string j, string k) { return llJsonGetValue(j, [k]); }
 
 shape(string j)
@@ -145,6 +169,9 @@ shape(string j)
         if (gSize.x > 64) gSize.x = 64;  if (gSize.y > 64) gSize.y = 64;  if (gSize.z > 64) gSize.z = 64;
         if (gSize.x < 0.01) gSize.x = 0.01;  if (gSize.y < 0.01) gSize.y = 0.01;  if (gSize.z < 0.01) gSize.z = 0.01;
         p += [PRIM_SIZE, gSize]; }
+    if (has(j, "ht")) {                                                    // floating text: a game piece's name
+        vector hc = <1, 1, 1>;  if (has(j, "hc")) hc = (vector)val(j, "hc");
+        p += [PRIM_TEXT, val(j, "ht"), hc, 1.0]; }
     if (has(j, "q")) p += [PRIM_ROTATION, (rotation)val(j, "q")];          // exact (triangles, roofs)
     else if (has(j, "r")) p += [PRIM_ROTATION, llEuler2Rot((vector)val(j, "r") * DEG_TO_RAD)];
     integer reshape = has(j, "t") || has(j, "h") || has(j, "c") || has(j, "tp") || has(j, "sh") || has(j, "dm") || has(j, "tw");
@@ -226,6 +253,15 @@ shape(string j)
         }
     }
     if (has(j, "sx")) llSetSitText(val(j, "sx"));
+    if (has(j, "om")) {                                   // a smooth spin (Gust, a swirl): seen by everyone
+        list o = llParseString2List(val(j, "om"), ["|"], []);
+        llTargetOmega((vector)llList2String(o, 0), (float)llList2String(o, 1), 1.0);
+    }
+    if (has(j, "cd")) gHitDie = val(j, "cd") == "1";      // a falling thing: gone when it lands
+    if (has(j, "lf")) {                                   // a passing effect: gone by itself, server or not
+        gDieAt = llGetTime() + (float)val(j, "lf");
+        llSetTimerEvent(1.0);
+    }
     if (has(j, "sa")) {
         gSitAnim = val(j, "sa");
         key av = llAvatarOnSitTarget();
@@ -344,6 +380,8 @@ default
             llSetTextureAnim(FALSE, ALL_SIDES, 0, 0, 0.0, 0.0, 1.0);
             if (pbr_material() != "") llSetRenderMaterial((string)NULL_KEY, ALL_SIDES);   // plain until a finish
             shape(m);
+            llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);   // set
+            // now, long before any glide: a shape change lands a moment later (T27: "exceed the complexity limit")
             if (!has(m, "nm")) llSetObjectName("Dragon Block " + gBuild + "#" + (string)gN);
             say(llList2Json(JSON_OBJECT, ["e", "placed", "b", gBuild, "n", gN, "k", llGetKey()]));
             return;
@@ -354,6 +392,15 @@ default
         if (e == "die") llDie();
         else if (e == "set") shape(m);
         else if (e == "move") llSetRegionPos(llGetPos() + (vector)val(m, "by"));
+        else if (e == "glide") glide(val(m, "fr"), val(m, "lp") == "1");
+        else if (e == "to") { llSetKeyframedMotion([], []);  llSetRegionPos((vector)val(m, "p")); }   // exactly here
+        else if (e == "flash") {                                // lightning: a blink of white across the field
+            llSetLinkPrimitiveParamsFast(LINK_THIS, [PRIM_PHANTOM, TRUE, PRIM_TYPE, PRIM_TYPE_SPHERE, PRIM_HOLE_DEFAULT,
+                <0, 1, 0>, 0.95, ZERO_VECTOR, <0, 1, 0>, PRIM_COLOR, ALL_SIDES, <1, 1, 1>, 0.6,
+                PRIM_FULLBRIGHT, ALL_SIDES, TRUE, PRIM_GLOW, ALL_SIDES, 1.0, PRIM_SIZE, <64, 64, 64>]);
+            llSleep(0.12);
+            llDie();
+        }
         else if (e == "open") door(TRUE);
         else if (e == "close") door(FALSE);
         else if (e == "ping") say(llList2Json(JSON_OBJECT, ["e", "placed", "b", gBuild, "n", gN, "k", llGetKey()]));
@@ -392,9 +439,12 @@ default
     collision_start(integer t)
     {
         if (gN < 0) return;
+        if (gHitDie) { llDie(); return; }
         if (gDoor != "" && gDoorBy == "collide") door(TRUE);
         if (gCollide) report("collide", llDetectedKey(0));
     }
+
+    land_collision_start(vector at) { if (gN >= 0 && gHitDie) llDie(); }
 
     sensor(integer n) { if (gDoor != "" && gDoorBy == "near") door(TRUE); }
 
@@ -404,6 +454,10 @@ default
             if (gAsked >= 6) llDie();
             ++gAsked;
             llRegionSayTo(gRezzer, gCh, llList2Json(JSON_OBJECT, ["e", "ready", "tex", llList2Json(JSON_ARRAY, textures())]));
+            return;
+        }
+        if (gDieAt > 0) {                                       // a passing effect's time is up
+            if (llGetTime() >= gDieAt) llDie();
             return;
         }
         llSetTimerEvent(0);

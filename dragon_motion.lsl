@@ -31,7 +31,7 @@
 //            physics off and steps clear for 2 s, then glides again. Always non-physical again when it stops.
 //  3 STEPS   small direct llSetRegionPos steps. Works for any non-physical object.
 
-string RELEASE = "1.6.11";   // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE = "1.7.1";   // the scripts' release: https://dragonaiconnect.com/releases
 
 integer SMOOTH = 1;  integer GLIDE = 2;  integer STEPS = 3;
 
@@ -261,14 +261,11 @@ start(string a)
     }
     if (llGetAttached()) { llOwnerSay("I can't move around while I'm worn."); return; }
     if (gMode == "") {
-        if (llGetStatus(STATUS_PHYSICS)) {
-            if (gHow == GLIDE) physics(FALSE);           // left physical by my own glide: put it back, go on
-            else { llOwnerSay("I'm Physical: untick it in the Build window, then ask again."); return; }
-        }
+        physics(FALSE);           // left physical (my glide, or by hand): put it back, go on (B144)
         vector here = llGetRootPosition();
         if (llVecDist(here, gRest) > 0.5) gHome = here;   // moved by hand since: that's home now
         decide();
-        if (gHow == GLIDE) physics(TRUE);
+        if (gHow == GLIDE && m != "look_at") physics(TRUE);   // facing someone: never physical (B144)
     }
     vector me = llGetRootPosition();
     gMode = m;  gT = NULL_KEY;  gWarned = FALSE;  gBumpUntil = 0;  gStuck = 0;  gLastP = ZERO_VECTOR;
@@ -334,7 +331,7 @@ step()
         if (llVecDist(me, gTried) + llAngleBetween(llGetRootRotation(), gTriedRot) < 0.02) {
             gHow = GLIDE;
             llOwnerSay("Smooth motion isn't allowed here, so I'll glide instead.");
-            physics(TRUE);  tick();
+            if (gMode != "look_at") physics(TRUE);  tick();
         }
     }
     if (gBumpUntil) {
@@ -445,6 +442,7 @@ step()
         }
     }
     rotation want = face(look);
+    if (gMode == "look_at" && gHow != SMOOTH) { hop(me, want); return; }   // turn in place, no physics (B144)
     if (llVecMag(v) < 0.1) {   // skip tiny corrections
         if (llAngleBetween(llGetRootRotation(), want) < 0.1) return;
     }
@@ -470,7 +468,7 @@ step()
 
 default
 {
-    state_entry() { gHome = gRest = llGetRootPosition(); hello(); }
+    state_entry() { physics(FALSE); gHome = gRest = llGetRootPosition(); hello(); }   // never rezzed physical (B144)
     on_rez(integer p) { llResetScript(); }
     changed(integer c) { if (c & CHANGED_OWNER) llResetScript(); }
     timer() { if (gMode != "") step(); }

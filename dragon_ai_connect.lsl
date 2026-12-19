@@ -11,28 +11,28 @@
 //  9104  you -> API   link again (same agent)                   9105  you -> API  become a new agent (copies)
 //  Library parts: 9112 hello "dragon-<part>, N KB free" -> API; 9113 API -> parts "announce yourself";
 //  9110 API -> parts actions; 9114 API -> parts settings; 9119 part -> API a sense (arrival, tip, menu
-//  answer...) that the API asks about and answers itself; 9111 world, 9116 notecard, 9117 query result,
+//  answer...) that dragon_listen finishes and passes on as 9120, a finished ask the API sends; 9111 world, 9116 notecard, 9117 query result,
 //  9118 hello / watch event -> API (forwarded to the server).
 //  Linking, the first setup, updates, /88 settings and the sign live in dragon_heart.lsl (always next to this
 //  script), so this one keeps its memory for talking and acting. 9140 <- heart: linked (read the link);
 //  9141 -> heart: the link was refused; 9142 <- heart: print your status; 9143 -> heart: thinking 1/0.
 //  Without dragon_heart, this script answers the update box itself (as 0.0.0), so the box installs it.
+//  Local chat is heard by dragon_listen.lsl (always next to this script, since 1.7.1): a long chat line ran this
+//  one out of memory (B169). Without it, the agent doesn't hear chat.
 // ------------------------------------------------------------------------------------------
 
 string SERVER   = "https://dragonaiconnect.com";   // no trailing slash (older scripts use 157-245-163-20.sslip.io: still served)
 string LSD_PASS = "V8Z1BcapKuFvaijKJZA7Z_iI";   // the same in every copy: updates keep the link
-string RELEASE  = "1.6.4";    // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE  = "1.7.1";    // the scripts' release: https://dragonaiconnect.com/releases
 string LINK     = "dac_link";   // where the link (session token) is saved, protected by LSD_PASS
 string OLD_PASS = "test string to protect the token in linkset data";   // early copies saved it as slm_token with this
-
-integer ENGAGE_SECS = 90;     // after its name is said (or it speaks to you), follow-ups don't need it
-integer OPEN_GAP = 4;         // open mode: at most one overheard line every 4 s
 
 string  gMode = "unpaired";
 string  gToken;
 key     gBeatReq;  key gStatusReq;  key gInReq;
 list    gPending;             // strided [request key, caller id]: asks from your scripts (9100)
-list    gMine;                // strided [request key, body, tries]: our own asks (chat, senses)
+list    gMine;                // strided [request key, body, tries * 2 + quiet]: our own asks (chat, senses); a long
+                              //   body isn't kept (no retry for it): it's what ran this script out of memory (B169)
 list    gEvents;              // Library event requests whose answers may carry actions
 list    gEvQ;                 // Library events waiting to go: sent about one a second (Second Life throttles HTTP)
 float   gLastEv;
@@ -42,10 +42,8 @@ string  gPushSecret;
 list    gParts;               // Library parts that said hello (presence, dialog...)
 integer gCustom;              // a script that isn't a Dragon part said hello: offer every action
 string  gConfig;
-string  gName;  string gChat = "name";  integer gModerate;
-list    gEngaged;             // strided [avatar, until]
-integer gLastOpen;  integer gLastMod;
-integer gChatListen;  integer gUpdL;
+integer gEars;               // dragon_listen is here (it hears local chat)
+integer gUpdL;
 integer gThinking;
 integer gTick;
 
@@ -63,15 +61,17 @@ string pin()   // the update PIN (dragon_heart.lsl sets it on the prim); it also
     return p;
 }
 
-integer heart()   // dragon_heart is here (under any name starting with it)
+integer has(string a, string b)   // a script here whose name starts with a or b
 {
     integer i = llGetInventoryNumber(INVENTORY_SCRIPT);
     while (i--) {
         string low = llToLower(llGetInventoryName(INVENTORY_SCRIPT, i));
-        if (llSubStringIndex(low, "dragon_heart") == 0 || llSubStringIndex(low, "dragon heart") == 0) return TRUE;
+        if (llSubStringIndex(low, a) == 0 || llSubStringIndex(low, b) == 0) return TRUE;
     }
     return FALSE;
 }
+
+integer heart() { return has("dragon_heart", "dragon heart"); }
 
 key beat() { return post("/v1/heartbeat", llList2Json(JSON_OBJECT, ["release", release(), "pin", pin(),
     "product", llLinksetDataRead("dac_product")])); }
@@ -81,7 +81,7 @@ lost()   // the server refused our link: Dragon Heart recovers it (or links agai
     gToken = "";
     mode("unpaired");
     if (heart()) llMessageLinked(LINK_THIS, 9141, "lost", NULL_KEY);
-    else llOwnerSay("My link was refused, and I need my dragon_heart script to link again. Rez a Dragon AI Update and choose Install all.");
+    else llOwnerSay("My link was refused, and I need my dragon_heart script to link again. Rez a Dragon Library Package and choose Install all.");
 }
 
 string release()   // the agent's release: stamped by Dragon Heart once an update is checked (this script may be older)
@@ -174,37 +174,12 @@ config(string c)
     if (c == JSON_INVALID || c == "" || c == gConfig) return;
     gConfig = c;
     string n = llJsonGetValue(c, ["name"]);
-    if (n != JSON_INVALID && n != "") {
-        gName = n;
-        if (llGetSubString(n, 0, 62) != llGetObjectName()) llSetObjectName(llGetSubString(n, 0, 62));   // the object takes the agent's name
-    }
-    gChat = llJsonGetValue(c, ["chat_mode"]);
-    gModerate = llJsonGetValue(c, ["moderate"]) == JSON_TRUE;
-    if (gChatListen) llListenRemove(gChatListen);
-    gChatListen = 0;
-    if (gChat != "off") gChatListen = llListen(0, "", NULL_KEY, "");
-    llMessageLinked(LINK_THIS, 9114, c, NULL_KEY);
+    if (n != JSON_INVALID && n != "" && llGetSubString(n, 0, 62) != llGetObjectName())
+        llSetObjectName(llGetSubString(n, 0, 62));    // the object takes the agent's name
+    llMessageLinked(LINK_THIS, 9114, c, NULL_KEY);    // dragon_listen: its name, the chat mode, moderation
 }
 
-// ---------------- asking: local chat and the parts' senses ----------------
-
-string words(string t)
-{
-    return " " + llDumpList2String(llParseString2List(llToLower(t), [" ", ",", ".", "!", "?", ":", ";", "\"", "(", ")"], []), " ") + " ";
-}
-
-string nearby()
-{
-    list out;  integer i;
-    list ag = llGetAgentList(AGENT_LIST_REGION, []);
-    vector me = llGetPos();
-    for (i = 0; i < llGetListLength(ag) && llGetListLength(out) < 12; ++i) {
-        key k = llList2Key(ag, i);
-        integer d = (integer)llVecDist(me, llList2Vector(llGetObjectDetails(k, [OBJECT_POS]), 0));
-        if (d <= 20) out += llList2Json(JSON_OBJECT, ["n", llGetDisplayName(k), "k", k, "d", d]);
-    }
-    return llList2Json(JSON_ARRAY, out);
-}
+// ---------------- asking: dragon_listen's finished asks ----------------
 
 string caps(string b)   // which hands this object has, so the AI is only offered what can really happen
 {
@@ -216,48 +191,10 @@ send(string b, integer tries)
 {
     key r = post("/v1/chat", b);
     if (r == NULL_KEY) return;
-    gMine = llList2List(gMine + [r, b, tries], -12, -1);   // at most 4 waiting: each holds its whole request
+    integer quiet = llJsonGetValue(b, ["overheard"]) == JSON_TRUE || llJsonGetValue(b, ["event"]) != JSON_INVALID;
+    if (llStringLength(b) > 1500) b = "";
+    gMine = llList2List(gMine + [r, b, tries * 2 + quiet], -9, -1);   // at most 3 waiting
     thinking(TRUE);
-}
-
-ask(string b)    // b: {"prompt","speaker","speaker_name",...}; the API fills in the rest
-{
-    if (gMode != "ready") return;
-    key who = (key)llJsonGetValue(b, ["speaker"]);
-    if (llJsonGetValue(b, ["max_tokens"]) == JSON_INVALID) b = llJsonSetValue(b, ["max_tokens"], "200");
-    b = llJsonSetValue(b, ["max_chars"], "1000");
-    b = llJsonSetValue(b, ["same_group"], llList2String([JSON_FALSE, JSON_TRUE], llSameGroup(who)));
-    if (gModerate) b = llJsonSetValue(b, ["moderate"], JSON_TRUE);
-    b = llJsonSetValue(b, ["world", "nearby"], nearby());
-    send(caps(b), 0);
-}
-
-engage(key id)   // they can answer without saying its name for ENGAGE_SECS
-{
-    integer i = llListFindList(gEngaged, [id]);
-    if (i != -1) gEngaged = llDeleteSubList(gEngaged, i, i + 1);
-    gEngaged = llList2List(gEngaged + [id, llGetUnixTime() + ENGAGE_SECS], -20, -1);
-}
-
-hear(string name, key id, string msg)
-{
-    integer now = llGetUnixTime();
-    integer i = llListFindList(gEngaged, [id]);
-    integer named = FALSE;
-    if (gName != "") {
-        named = llSubStringIndex(words(msg), words(gName)) != -1;
-        string first = llList2String(llParseString2List(llToLower(gName), [" "], []), 0);
-        if (!named && llStringLength(first) >= 3) named = llSubStringIndex(words(msg), " " + first + " ") != -1;
-    }
-    integer following = FALSE;
-    if (i != -1) following = llList2Integer(gEngaged, i + 1) > now;
-    string b = llList2Json(JSON_OBJECT, ["prompt", msg, "speaker", id, "speaker_name", name]);
-    if (named || following) {
-        engage(id);
-        ask(b);
-    }
-    else if (gChat == "open" && now - gLastOpen >= OPEN_GAP) { gLastOpen = now; ask(llJsonSetValue(b, ["overheard"], JSON_TRUE)); }
-    else if (gModerate && now - gLastMod >= 2) { gLastMod = now; ask(llJsonSetValue(b, ["overheard"], JSON_TRUE)); }
 }
 
 // ---------------- the API's own hands: speech, owner IM, your scripts, the owner menu ----------------
@@ -274,7 +211,7 @@ speak(string acts)   // runs for every action list on 9110: from the server (via
         else if (w == "whisper") llWhisper(0, t);
         else if (w == "shout") llShout(0, t);
         else if (w == "notify_owner") llInstantMessage(llGetOwner(), t);
-        else if (w == "say_to") { if (to) { llRegionSayTo(to, 0, t);  engage(to); } }
+        else if (w == "say_to") { if (to) llRegionSayTo(to, 0, t); }     // (dragon_listen: they may answer unnamed)
         else if (w == "link_message") llMessageLinked(LINK_SET, (integer)llJsonGetValue(a, ["num"]), t, to);
         else if (w == "config") config(a);
         a = llJsonGetValue(acts, [++i]);                                  // (menu and status: Dragon Heart's)
@@ -291,9 +228,16 @@ thinking(integer on)   // "..." on the sign while it thinks (Dragon Heart draws 
 }
 
 
+ears()   // dragon_listen hears local chat; without it the agent is deaf, so say so
+{
+    integer was = gEars;
+    gEars = has("dragon_listen", "dragon listen");
+    if (!gEars && (was || gMode == "")) llOwnerSay("I can't hear local chat: my dragon_listen script is missing. Rez the latest Dragon Library Package and choose Install all.");
+}
+
 init()
 {
-    if (llSubStringIndex(llGetObjectName(), "Dragon AI Update") == 0) {
+    if (llSubStringIndex(llGetObjectName(), "Dragon AI Update") == 0 || llSubStringIndex(llGetObjectName(), "Dragon Library Package") == 0) {   // cargo in the box (renamed in 1.6.14)
         llOwnerSay(llGetScriptName() + " is cargo in this update box: set it to not running (it won't link the box).");
         llSetScriptState(llGetScriptName(), FALSE);
         return;
@@ -302,9 +246,8 @@ init()
     updatable();
     gMode = "";  gParts = [];  gCustom = FALSE;  gThinking = 0;
     llMessageLinked(LINK_THIS, 9143, "0", NULL_KEY);       // never a "..." left on the sign by a reset
-    gName = llGetObjectName();
     helper();
-    if (!gChatListen) gChatListen = llListen(0, "", NULL_KEY, "");
+    ears();
     gToken = "";
     string owner = llLinksetDataRead("slm_owner");          // given or sold: Dragon Heart forgets the old link
     if (owner == "" || owner == (string)llGetOwner()) gToken = saved();
@@ -314,7 +257,7 @@ init()
     if (gToken != "") ready();
     else {
         mode("unpaired");
-        if (!heart()) llOwnerSay("I need my dragon_heart script to link to your account. Rez a Dragon AI Update and choose Install all.");
+        if (!heart()) llOwnerSay("I need my dragon_heart script to link to your account. Rez a Dragon Library Package and choose Install all.");
     }
 }
 
@@ -326,7 +269,7 @@ default
     changed(integer c)
     {
         if (c & CHANGED_OWNER) { init(); return; }
-        if (c & CHANGED_INVENTORY) helper();          // dragon_heart added (or removed): it answers the box
+        if (c & CHANGED_INVENTORY) { helper();  ears(); }   // dragon_heart / dragon_listen added or removed
         if (c & (CHANGED_REGION_START | CHANGED_REGION | CHANGED_TELEPORT)) { if (gMode == "ready") ready(); }
     }
 
@@ -339,7 +282,6 @@ default
 
     listen(integer ch, string name, key id, string msg)
     {
-        if (ch == 0) { if (llGetAgentSize(id) != ZERO_VECTOR) hear(name, id, msg); return; }   // avatars only
         if (ch == -919191) {   // the update box, and no dragon_heart here (helper): we answer as 0.0.0 to get it
             if (llGetOwnerKey(id) == llGetOwner() && llSubStringIndex(msg, "dragon-updater|") == 0 && !heart())
                 llRegionSayTo(id, -919191, "dragon-agent|" + pin() + "|0.0.0|" + llGetScriptName() + "|"
@@ -359,7 +301,8 @@ default
             thinking(TRUE);
         }
         else if (num == 9110) speak(str);
-        else if (num == 9119) ask(str);
+        else if (num == 9120) { if (gMode == "ready") send(caps(str), 0); }     // dragon_listen: chat or a sense
+        else if (num == 9119 && !gEars) { if (gMode == "ready") send(caps(str), 0); }   // no dragon_listen: senses still go
         else if (num == 9140) { gToken = saved();  if (gToken != "") ready(); }      // Dragon Heart linked us
         else if (num == 9103 && str == "pairing") { gToken = "";  gMode = "pairing"; } // Heart is linking again
         else if (num == 9142) {                                                       // /88 settings, Status
@@ -397,7 +340,8 @@ default
             gPushURL = body;
             gPushSecret = (string)llGenerateKey() + (string)llGenerateKey();
             gInReq = post("/v1/inbound", llList2Json(JSON_OBJECT, ["url", body, "secret", gPushSecret,
-                "setup", llLinksetDataRead("dac_setup")]));   // still installing its skills: no hello yet
+                "setup", llLinksetDataRead("dac_setup"),      // still installing its skills: no hello yet
+                "product", llLinksetDataRead("dac_product")]));   // 1.7.0: "hud" = the Dragon HUD (no setup interview)
             return;
         }
         if (method == URL_REQUEST_DENIED) return;
@@ -432,7 +376,7 @@ default
         if (m != -1) {   // our own ask: speak the reply and carry out its actions
             if (m % 3) return;
             string b = llList2String(gMine, m + 1);
-            integer tries = llList2Integer(gMine, m + 2);
+            integer f = llList2Integer(gMine, m + 2);
             gMine = llDeleteSubList(gMine, m, m + 2);
             thinking(FALSE);
             if (status == 200) {
@@ -443,11 +387,10 @@ default
                 act(llJsonGetValue(body, ["actions"]), NULL_KEY);
                 return;
             }
-            if (tries == 0 && (status >= 500 || status == 499 || code == "UPSTREAM_TIMEOUT")) { llSleep(3.0); send(b, 1); return; }
+            if (f < 2 && b != "" && (status >= 500 || status == 499 || code == "UPSTREAM_TIMEOUT")) { llSleep(3.0); send(b, 1); return; }
             if (gone(code)) { lost(); return; }
             llOwnerSay("Dragon error: " + code);
-            if (llJsonGetValue(b, ["overheard"]) != JSON_TRUE && llJsonGetValue(b, ["event"]) == JSON_INVALID)
-                llSay(0, "Sorry, I couldn't think just now. Please try again.");
+            if (!(f % 2)) llSay(0, "Sorry, I couldn't think just now. Please try again.");
             return;
         }
         integer i = llListFindList(gPending, [req]);

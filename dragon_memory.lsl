@@ -9,9 +9,11 @@
 //  Memory Cards are read line by line and uploaded (9116). A landmark goes as a place, a sound or texture as its key
 //  (only full-permission ones: Second Life hides the key otherwise) to the owner's own private library (9118).
 //  Other notecards are just for giving and never asked about.
+//  1.7.0: in the Dragon HUD it doesn't ask: whatever you drop in (any notecard, a landmark, a sound, a texture) goes
+//  straight to your account's memory feed, and to the role being set up if the HUD is running a setup.
 //  9110 <- API actions (card_saved / feed_saved: say it, and take it out if asked); 9112 hello -> API; 9113 announce
 
-string RELEASE = "1.5.3";   // the scripts' release: https://dragonaiconnect.com/releases
+string RELEASE = "1.7.0";   // the scripts' release: https://dragonaiconnect.com/releases
 
 string SAVE = "Save to memory";  string KEEP = "Keep to give";  string BOTH = "Both";
 string SAVE_ALL = "Save all";    string KEEP_ALL = "Keep all";  string BOTH_ALL = "Both for all";
@@ -41,10 +43,12 @@ integer isCard(string n)   // "memory card" anywhere, fuzzy: any case, spaces, d
                             "memorycard") != -1;
 }
 
+integer hud() { return llGetInventoryType("dragon_hud") == INVENTORY_SCRIPT; }   // I'm in the Dragon HUD
+
 string kindOf(string n)
 {
     integer t = llGetInventoryType(n);
-    if (t == INVENTORY_NOTECARD) return "a Memory Card";
+    if (t == INVENTORY_NOTECARD) return "a notecard";
     if (t == INVENTORY_LANDMARK) return "a landmark";
     if (t == INVENTORY_SOUND) return "a sound";
     if (t == INVENTORY_TEXTURE) return "a texture";
@@ -59,7 +63,7 @@ list items()   // strided [name, key] of the four kinds (notecards: Memory Cards
         integer ty = llList2Integer(types, t);
         for (i = 0; i < llGetInventoryNumber(ty) && i < 60; ++i) {
             n = llGetInventoryName(ty, i);
-            if (ty != INVENTORY_NOTECARD || isCard(n)) out += [n, llGetInventoryKey(n)];
+            if (ty != INVENTORY_NOTECARD || isCard(n) || hud()) out += [n, llGetInventoryKey(n)];
         }
     }
     return out;
@@ -86,6 +90,7 @@ next()
         gAsk = llDeleteSubList(gAsk, 0, 0);
         if (kindOf(n) != "") {
             gNow = n;
+            if (hud()) { apply(SAVE); return; }               // the HUD: straight to the memory feed
             if (gAll != "") { apply(gAll); return; }
             if (!gListen) { gChan = -1 - (integer)llFrand(1000000000.0);  gListen = llListen(gChan, "", llGetOwner(), ""); }
             list b = [SAVE, KEEP, BOTH];
@@ -179,7 +184,7 @@ default
     state_entry()
     {
         gKnown = items();
-        if (llLinksetDataRead("slm_memory_feed") == "") {      // the very first start: Memory Cards already here
+        if (llLinksetDataRead("slm_memory_feed") == "" && !hud()) {      // the very first start: Memory Cards already here
             llLinksetDataWrite("slm_memory_feed", RELEASE);     // (from before 1.5.3) are asked about once
             integer i;
             for (i = 0; i < llGetListLength(gKnown); i += 2)

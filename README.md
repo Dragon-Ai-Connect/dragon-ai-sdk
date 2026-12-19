@@ -3,7 +3,7 @@
 Build AI agents in Second Life, and sell them under your own brand. Drop a script into any object and it talks,
 remembers and acts in-world. Dragon AI Connect runs the AI: no API keys or servers to set up.
 
-**Version 1.6.13** · [Changelog](https://dragonaiconnect.com/releases) · [Docs](https://dragonaiconnect.com/docs) · [Get started](https://dragonaiconnect.com/docs/start)
+**Version 1.7.1** · [Changelog](https://dragonaiconnect.com/releases) · [Docs](https://dragonaiconnect.com/docs) · [Get started](https://dragonaiconnect.com/docs/start)
 
 ## What's here
 
@@ -33,7 +33,7 @@ old way working meanwhile. Don't edit our scripts: put yours next to them.
 
 ## Releases
 
-Every release of the in-world scripts is a tag here (`v1.6.13`). Agents in Second Life get updates from Dragon
+Every release of the in-world scripts is a tag here (`v1.7.1`). Agents in Second Life get updates from Dragon
 Server automatically; this repository is for reading the code, and for using it in your own products.
 
 ## Questions and contributions
